@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#101c25">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Navidad AR 6.1</title>
+<title>Navidad AR 6.2</title>
 <!-- Open Graph para compartir -->
 <meta property="og:title" content="Navidad AR – Hologram Interactivo">
 <meta property="og:description" content="Apunta tu cámara al marcador y ve una escena navideña en realidad aumentada.">
@@ -196,13 +196,10 @@ button[aria-pressed="false"]{opacity:.65}
       <option value="santa">Santa y plataforma</option>
       <option value="gifts">Regalos</option>
       <option value="orn">Esferas</option>
-      <option value="sleigh">Trineo</option>
     </select>
     <label>Mover izq/der<input id="px" type="range" min="-3" max="3" step=".05" value="0"></label>
     <label>Mover arriba/abajo<input id="py" type="range" min="-3" max="3" step=".05" value="0"></label>
     <label>Más grande / más pequeño<input id="sc" type="range" min=".3" max="3" step=".05" value="1"></label>
-    <label>Brillo de Santa<input id="exposure" type="range" min=".4" max="2.2" step=".05" value="1"></label>
-    <button id="rotSleigh" type="button" style="margin-bottom:6px">↻ Girar trineo</button>
     <button id="resetCal" type="button">↺ Restablecer</button>
     <small style="display:block;margin-top:6px;color:#a0c8d8">Los ajustes se guardan en este dispositivo</small>
   </details>
@@ -403,13 +400,10 @@ AFRAME.registerComponent('christmas', {
     this.snowGroup.add(this.points);
 
     /* — Slots para modelos GLB — */
-    const slots = { santa: [], gifts: [], orn: [], sleigh: [] }; this.cinematicSlots = slots;
+    const slots = { santa: [], gifts: [], orn: [] }; this.cinematicSlots = slots;
     this.extraShadows = [];
-    /* Contenedor del trineo (entre el regalo y Santa); rota a pasos de 90° con el botón "Girar trineo" */
-    const sleighG = new T.Group(); sleighG.position.set(.2, -.67, .15); this.fx.add(sleighG);
-    this.sleighSteps = 0; try { this.sleighSteps = (parseInt(localStorage.getItem('navidad-sleigh-rot'), 10) || 0) & 3; } catch (_) {}
     const wrap = (obj, key) => { const pivot = obj.position.clone(), g = new T.Group(); obj.parent.add(g); g.add(obj); slots[key].push({ g, pivot }); };
-    wrap(santa, 'santa'); this.orn.forEach(([g]) => wrap(g, 'orn')); this.gifts.forEach(l => wrap(l.parent, 'gifts')); wrap(sleighG, 'sleigh');
+    wrap(santa, 'santa'); this.orn.forEach(([g]) => wrap(g, 'orn')); this.gifts.forEach(l => wrap(l.parent, 'gifts'));
 
     const applyHologram = model => { model.traverse(o => { if (!o.isMesh) return; const ms = Array.isArray(o.material) ? o.material : [o.material]; for (const m of ms) { if (!m) continue; m.transparent = true; m.opacity = .88; m.depthWrite = true; if (m.emissive) m.emissiveIntensity = .85; m.needsUpdate = true; } }); };
 
@@ -438,8 +432,7 @@ AFRAME.registerComponent('christmas', {
     /* ══ Santa realista: estado, luces, reflejos y sombra ══ */
     this.look = 'real';
     try { const sv = localStorage.getItem('navidad-santa-look'); if (sv === 'holo' || sv === 'real') this.look = sv; } catch (_) {}
-    this.exposure = 1;
-    try { const ev = parseFloat(localStorage.getItem('navidad-santa-exposure')); if (Number.isFinite(ev)) this.exposure = Math.max(.4, Math.min(2.2, ev)); } catch (_) {}
+    this.exposure = 1;   // factor interno de intensidad (la luz ambiente de la cámara lo modula)
     this.santaMeshes = [];
     this.santaExtras = [...this.rings, this.santaGlow];   // anillos y brillo cian: solo en modo holograma
 
@@ -581,28 +574,6 @@ AFRAME.registerComponent('christmas', {
       install('santa.glb', santa, [body], 1, true).then(model => { if (model) this.cinematicSanta = model; });
     });
 
-    /* — Trineo: se ajusta a ~0.9 de largo, apoyado en el suelo entre el regalo y Santa — */
-    getModel('sleigh-opt.glb').then(template => {
-      const model = template.clone(true);
-      const b = new T.Box3().setFromObject(model);
-      const size = b.getSize(new T.Vector3()), center = b.getCenter(new T.Vector3());
-      const len = Math.max(size.x, size.z);
-      if (!Number.isFinite(len) || len <= 0) throw Error('Dimensiones inválidas');
-      const f = .9 / len;
-      const holder = new T.Group(); holder.add(model);
-      holder.scale.setScalar(f);
-      holder.position.set(-center.x * f, -b.min.y * f, -center.z * f);
-      /* El centro de giro es el centro del trineo: el contenedor se rota, no el modelo */
-      const pivot = new T.Group(); pivot.add(holder);
-      styleModel(model);
-      sleighG.add(pivot); this.sleighPivot = pivot;
-      const sh2 = new T.Mesh(new T.PlaneGeometry(.7, 1.25), new T.MeshBasicMaterial({ map: this.shadowTex, transparent: true, depthWrite: false }));
-      sh2.rotation.x = -Math.PI / 2; sh2.position.y = .003; sh2.visible = this.look === 'real';
-      pivot.add(sh2); this.extraShadows.push(sh2);
-      this.applySleighRot();
-      this.setLook(this.look);
-    }).catch(e => console.warn('Trineo no disponible:', e));
-
     /* — Carga ornamentos — */
     this.orn.forEach(([g], i) => { const old = g.children.filter(o => !o.isSprite); install(i % 2 ? 'esfera_gold.glb' : 'esfera_cyan.glb', g, old); });
 
@@ -714,13 +685,6 @@ AFRAME.registerComponent('christmas', {
     this.applyExposure();
   },
 
-  /* Giro del trineo en pasos de 90° (más un ligero ángulo de tres cuartos) */
-  rotateSleigh() {
-    this.sleighSteps = (this.sleighSteps + 1) & 3;
-    try { localStorage.setItem('navidad-sleigh-rot', String(this.sleighSteps)); } catch (_) {}
-    this.applySleighRot();
-  },
-  applySleighRot() { if (this.sleighPivot) this.sleighPivot.rotation.y = Math.PI / 2 + this.sleighSteps * Math.PI / 2 - .4; },
 
   /* El brillo escala las luces y los reflejos; sirve para ajustar según la luz del lugar */
   applyExposure() {
@@ -835,7 +799,7 @@ scene.addEventListener('arReady', () => {
    ═══════════════════════════════════════════════ */
 const comp = () => $('decor').components.christmas;
 const defaults = () => ({ px: 0, py: 0, sc: 1 });
-const calKeys = ['all', 'santa', 'gifts', 'orn', 'sleigh'];
+const calKeys = ['all', 'santa', 'gifts', 'orn'];
 let cal = Object.fromEntries(calKeys.map(k => [k, defaults()]));
 
 try {
@@ -858,7 +822,7 @@ function applyCal() {
   const a = cal.all, o = $('decor').object3D;
   o.position.set(a.px, a.py, 0); o.scale.setScalar(a.sc);
   const slots = comp()?.cinematicSlots; if (!slots) return;
-  for (const k of ['santa', 'gifts', 'orn', 'sleigh']) {
+  for (const k of ['santa', 'gifts', 'orn']) {
     const v = cal[k];
     for (const { g, pivot } of slots[k]) {
       g.scale.setScalar(v.sc);
@@ -916,18 +880,10 @@ $('snow').onclick = () => {
 };
 $('fx').onclick = () => { const c = comp(); if (c) c.fx.visible = !c.fx.visible; };
 
-$('rotSleigh').onclick = () => { const c = comp(); if (c) c.rotateSleigh(); };
-
-/* Estilo de Santa y brillo */
+/* Estilo de Santa */
 function refreshLookBtn() { const c = comp(); $('look').textContent = c && c.look === 'holo' ? '✨ Estilo: Holograma' : '🎅 Estilo: Realista'; }
 $('look').onclick = () => { const c = comp(); if (!c) return; c.setLook(c.look === 'real' ? 'holo' : 'real'); refreshLookBtn(); };
-$('exposure').addEventListener('input', () => {
-  const c = comp(); if (!c) return;
-  c.exposure = +$('exposure').value;
-  try { localStorage.setItem('navidad-santa-exposure', String(c.exposure)); } catch (_) {}
-  c.applyExposure();
-});
-$('decor').addEventListener('cinematic-ready', () => { const c = comp(); if (c) { $('exposure').value = c.exposure; c.applyExposure(); } refreshLookBtn(); });
+$('decor').addEventListener('cinematic-ready', () => { const c = comp(); if (c) c.applyExposure(); refreshLookBtn(); });
 
 /* ═══════════════════════════════════════════════
    AUDIO — con política de autoplay y volumen
