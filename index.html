@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#101c25">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Navidad AR 6.2</title>
+<title>Navidad AR 6.4</title>
 <!-- Open Graph para compartir -->
 <meta property="og:title" content="Navidad AR – Hologram Interactivo">
 <meta property="og:description" content="Apunta tu cámara al marcador y ve una escena navideña en realidad aumentada.">
@@ -430,8 +430,10 @@ AFRAME.registerComponent('christmas', {
       }).catch(e => console.warn('Modelo no disponible; respaldo activo:', file, e));
 
     /* ══ Santa realista: estado, luces, reflejos y sombra ══ */
+    /* Por defecto el aspecto REALISTA. El botón "Estilo" permite cambiar al holograma cian original (v5.6);
+       la clave nueva evita heredar la preferencia guardada por versiones anteriores */
     this.look = 'real';
-    try { const sv = localStorage.getItem('navidad-santa-look'); if (sv === 'holo' || sv === 'real') this.look = sv; } catch (_) {}
+    try { const sv = localStorage.getItem('navidad-santa-look-v64'); if (sv === 'holo' || sv === 'real') this.look = sv; } catch (_) {}
     this.exposure = 1;   // factor interno de intensidad (la luz ambiente de la cámara lo modula)
     this.santaMeshes = [];
     this.santaExtras = [...this.rings, this.santaGlow];   // anillos y brillo cian: solo en modo holograma
@@ -552,9 +554,9 @@ AFRAME.registerComponent('christmas', {
     /* — Carga Santa grab3D con feedback en splash — */
     setSplashStatus('Cargando Santa 3D…');
     setSplashProgress(10);
-    /* Prioridad: ultra (9,6 MB, solo equipos potentes) → HQ (5,2 MB) → ligero (2,3 MB) → original (23 MB) */
-    (this.ultra ? getModel('santa-grab3d-ultra.glb') : Promise.reject(new Error('normal')))
-      .catch(() => getModel('santa-grab3d-hq.glb')).catch(() => getModel('santa-grab3d-opt.glb')).catch(() => getModel('santa-grab3d.glb')).then(template => {
+    /* Santa ORIGINAL (23 MB, ~790.000 triángulos). Solo si no se puede cargar, respaldos: ultra → HQ → ligero */
+    getModel('santa-grab3d.glb')
+      .catch(() => getModel('santa-grab3d-ultra.glb')).catch(() => getModel('santa-grab3d-hq.glb')).catch(() => getModel('santa-grab3d-opt.glb')).then(template => {
       setSplashProgress(70);
       const model = template.clone(true);
       const bounds = new T.Box3().setFromObject(model);
@@ -651,7 +653,7 @@ AFRAME.registerComponent('christmas', {
   /* Alterna entre 'real' (PBR) y 'holo' (cian translúcido) */
   setLook(mode) {
     this.look = mode;
-    try { localStorage.setItem('navidad-santa-look', mode); } catch (_) {}
+    try { localStorage.setItem('navidad-santa-look-v64', mode); } catch (_) {}
     const real = mode === 'real';
     for (const o of this.santaMeshes) o.material = real ? o.userData.realMat : o.userData.holoMat;
     for (const e of this.santaExtras) if (e) e.visible = !real;
