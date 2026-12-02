@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#101c25">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Navidad AR 6.4</title>
+<title>Navidad AR 6.6</title>
 <!-- Open Graph para compartir -->
 <meta property="og:title" content="Navidad AR – Hologram Interactivo">
 <meta property="og:description" content="Apunta tu cámara al marcador y ve una escena navideña en realidad aumentada.">
@@ -57,13 +57,13 @@ button:focus-visible{outline:2px solid #8ef5ff;outline-offset:2px}
 
 #status{
   position:absolute;top:12px;left:12px;
-  background:#10232de6;padding:12px;border-radius:10px;max-width:65%;
+  background:#10232de6;padding:12px;border-radius:10px;max-width:calc(100% - 170px);
   line-height:1.3;
 }
 #status.found{border-left:3px solid #30dfff}
 #status.lost{border-left:3px solid #ff8844}
 
-#controls{position:absolute;right:max(8px,env(safe-area-inset-right));top:15%;display:grid;gap:6px;max-height:65vh;overflow:auto}
+#controls{position:absolute;right:max(8px,env(safe-area-inset-right));top:12px;display:grid;gap:6px;max-height:calc(100dvh - 120px);overflow:auto}
 #controls button{min-height:42px}
 
 /* Volumen en botón de música */
@@ -133,7 +133,7 @@ button[aria-pressed="false"]{opacity:.65}
 /* ── Landscape ── */
 @media(orientation:landscape){
   #status{top:8px;left:10px;max-width:56%;font-size:12px;padding:7px 10px}
-  #controls{top:50%;transform:translateY(-50%);right:max(8px,env(safe-area-inset-right));grid-template-columns:1fr;gap:4px;max-height:83dvh}
+  #controls{top:8px;right:max(8px,env(safe-area-inset-right));grid-template-columns:1fr;gap:4px;max-height:calc(100dvh - 16px)}
   #controls button{min-height:30px;padding:5px 8px;font-size:11px}
   #vol-row input[type=range]{width:52px}
   #giftState{top:43px;font-size:10px}
@@ -149,7 +149,7 @@ button[aria-pressed="false"]{opacity:.65}
 <!-- ══ SPLASH / LOADING ══ -->
 <div id="splash">
   <div id="splash-logo">🎄</div>
-  <h1>Navidad AR</h1>
+  <h1>Navidad AR <small style="font-size:.45em;opacity:.7">v6.6</small></h1>
   <p>Hologram interactivo · Apunta al marcador para ver la escena navideña</p>
   <div id="splash-progress"><div id="splash-bar"></div></div>
   <div id="splash-status">Iniciando…</div>
@@ -168,16 +168,12 @@ button[aria-pressed="false"]{opacity:.65}
   <div id="status" role="status" aria-live="polite">Iniciando…</div>
 
   <div id="controls" role="toolbar" aria-label="Controles AR">
-    <div id="vol-row">
-      <button id="music" aria-label="Reproducir música" title="Música navideña">♫ Música</button>
-      <input id="volume" type="range" min="0" max="1" step=".05" value=".85"
-             aria-label="Volumen" title="Volumen">
-    </div>
+    <button id="music" aria-label="Pausar música" title="Música navideña">Ⅱ Música</button>
     <button id="snow" aria-pressed="true" aria-label="Nieve activada">❄ Nieve: ON</button>
     <button id="fx" aria-label="Efectos 3D">✦ Efectos</button>
+    <button id="vertical" aria-pressed="true" aria-label="Mantener la escena vertical respecto al suelo">⇅ Vertical: ON</button>
     <button id="voice" aria-label="Reproducir saludo de Santa">🎅 Saludo</button>
-    <button id="record" aria-label="Grabar video MP4">● Video MP4</button>
-    <button id="look" aria-label="Cambiar estilo de Santa entre realista y holograma">🎅 Estilo: Realista</button>
+    <button id="record" aria-label="Grabar video">● Video</button>
     <button id="immersive" aria-label="Modo pantalla limpia">⛶ Pantalla limpia</button>
   </div>
 
@@ -255,13 +251,46 @@ function showSplashReady() {
 /* Si algún modelo tarda demasiado, permitir iniciar igualmente con la geometría de respaldo */
 setTimeout(() => { if (!splashReadyShown) { setSplashStatus('Conexión lenta — se usará el modelo ligero'); setSplashProgress(100); showSplashReady(); } }, 20000);
 
-/* ══ steady-anchor: suaviza el jitter del tracking ══ */
+/* ══ Gravedad: mantiene la escena VERTICAL respecto al suelo, aunque el marcador o el celular estén ladeados ══
+   Se obtiene la dirección "arriba" con el acelerómetro (devicemotion) en el marco de la cámara. */
+const GRAV = { enabled: true, have: false, up: new AFRAME.THREE.Vector3(0, 1, 0), started: false };
+try { GRAV.enabled = localStorage.getItem('navidad-vertical') !== '0'; } catch (_) {}
+CFG.floorY = .67;   // altura del "suelo" de la escena respecto al centro del marcador (unidades del marcador)
+async function startGravity() {
+  if (GRAV.started) return; GRAV.started = true;
+  try {
+    /* iOS exige permiso explícito, y solo dentro de un gesto del usuario */
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+      const r = await DeviceMotionEvent.requestPermission();
+      if (r !== 'granted') return;
+    }
+  } catch (_) { return; }
+  const T = AFRAME.THREE;
+  const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const tgt = new T.Vector3(); let n = 0;
+  window.addEventListener('devicemotion', e => {
+    const a = e.accelerationIncludingGravity; if (!a || a.x == null || a.y == null || a.z == null) return;
+    const sg = IOS ? -1 : 1;                               // iOS entrega el signo contrario a Android
+    const x = a.x * sg, y = a.y * sg, z = a.z * sg;
+    const mag = Math.hypot(x, y, z);
+    if (mag < 7 || mag > 13) return;                       // ignora sacudidas fuertes y caída libre
+    const ang = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) * Math.PI / 180;
+    const c = Math.cos(ang), s = Math.sin(ang);
+    tgt.set(x * c - y * s, x * s + y * c, z).normalize();  // del marco del dispositivo al marco de la pantalla/cámara
+    if (!GRAV.have) GRAV.up.copy(tgt); else GRAV.up.lerp(tgt, .1).normalize();
+    if (++n > 5) GRAV.have = true;
+  });
+  setTimeout(() => { if (!GRAV.have && typeof showToast === 'function') showToast('Sin sensor de movimiento: la escena seguirá la inclinación del marcador', 5000); }, 5000);
+}
+
+/* ══ steady-anchor: suaviza el jitter del tracking (y endereza la escena con la gravedad) ══ */
 AFRAME.registerComponent('steady-anchor', {
   schema: { smoothing: { default: CFG.smoothing } },
   init() {
     const T = AFRAME.THREE;
     this.p = new T.Vector3(); this.q = new T.Quaternion(); this.s = new T.Vector3();
     this.rp = new T.Vector3(); this.rq = new T.Quaternion(); this.rs = new T.Vector3();
+    this.xm = new T.Vector3(); this.ym = new T.Vector3(); this.zn = new T.Vector3(); this.bm = new T.Matrix4();
     this.m = new T.Matrix4(); this.inv = new T.Matrix4();
     this.ready = false;
     this.el.object3D.matrixAutoUpdate = false;
@@ -272,6 +301,22 @@ AFRAME.registerComponent('steady-anchor', {
     const raw = parent.matrix;
     raw.decompose(this.rp, this.rq, this.rs);
     if (!Number.isFinite(this.rp.x) || Math.abs(raw.determinant()) < 1e-10) return;
+    if (GRAV.enabled && GRAV.have) {
+      /* Nueva orientación: eje Y = "arriba" real; eje X = el del marcador proyectado al plano horizontal (conserva hacia dónde mira) */
+      const u = GRAV.up;
+      this.ym.set(0, 1, 0).applyQuaternion(this.rq);
+      this.xm.set(1, 0, 0).applyQuaternion(this.rq);
+      this.xm.addScaledVector(u, -this.xm.dot(u));
+      if (this.xm.lengthSq() > 1e-3) {
+        this.xm.normalize();
+        this.zn.crossVectors(this.xm, u);
+        this.bm.makeBasis(this.xm, u, this.zn);
+        this.rq.setFromRotationMatrix(this.bm);
+        /* Marcador acostado (en una mesa): se sube la escena para que el "suelo" quede sobre el papel y no debajo */
+        const flat = 1 - Math.abs(this.ym.dot(u));
+        this.rp.addScaledVector(u, CFG.floorY * flat * this.rs.x);
+      }
+    }
     const a = 1 - Math.exp(-Math.min(dt || 16, CFG.dtClamp) / this.data.smoothing);
     if (!this.ready) {
       this.p.copy(this.rp); this.q.copy(this.rq); this.s.copy(this.rs);
@@ -432,8 +477,7 @@ AFRAME.registerComponent('christmas', {
     /* ══ Santa realista: estado, luces, reflejos y sombra ══ */
     /* Por defecto el aspecto REALISTA. El botón "Estilo" permite cambiar al holograma cian original (v5.6);
        la clave nueva evita heredar la preferencia guardada por versiones anteriores */
-    this.look = 'real';
-    try { const sv = localStorage.getItem('navidad-santa-look-v64'); if (sv === 'holo' || sv === 'real') this.look = sv; } catch (_) {}
+    this.look = 'holo';   // único aspecto: el Santa de la v5.6 (sin selector de estilo)
     this.exposure = 1;   // factor interno de intensidad (la luz ambiente de la cámara lo modula)
     this.santaMeshes = [];
     this.santaExtras = [...this.rings, this.santaGlow];   // anillos y brillo cian: solo en modo holograma
@@ -459,7 +503,7 @@ AFRAME.registerComponent('christmas', {
       key.shadow.mapSize.set(1024, 1024);
       const sc = key.shadow.camera; sc.left = -1.6; sc.right = 1.6; sc.top = 1.6; sc.bottom = -1.6; sc.near = .3; sc.far = 7;
       key.shadow.bias = -.0004; key.shadow.normalBias = .02; key.shadow.radius = 3;
-      key.castShadow = this.ultra && this.look === 'real';
+      key.castShadow = false;
       /* Receptor de sombras sobre el "suelo" de la escena (transparente salvo donde cae la sombra) */
       if (this.ultra) {
         const catcher = new T.Mesh(new T.PlaneGeometry(4, 3), new T.ShadowMaterial({ opacity: .38 }));
@@ -526,7 +570,7 @@ AFRAME.registerComponent('christmas', {
       model.traverse(o => {
         if (!o.isMesh) return;
         /* Variante holograma: se crea ANTES de tocar el material original */
-        const holo = m => { const q = m.clone(); q.color.setHex(0xffffff); q.metalness = .12; q.roughness = .65; q.emissive.setHex(0x83dcff); q.emissiveMap = q.map; q.emissiveIntensity = .65; q.transparent = true; q.opacity = .94; q.depthWrite = true; q.side = T.FrontSide; q.needsUpdate = true; return q; };
+        const holo = m => { const q = m.clone(); q.color.setScalar(.6); q.toneMapped = false; q.metalness = .12; q.roughness = .65; q.emissive.setHex(0x83dcff); q.emissiveMap = q.map; q.emissiveIntensity = .65; q.transparent = true; q.opacity = .94; q.depthWrite = true; q.side = T.FrontSide; q.needsUpdate = true; return q; };
         /* Variante realista: material PBR original del modelo, opaco, con reflejos */
         const real = m => {
           /* Brillo aterciopelado de tela (sheen): suaviza los bordes del traje y la piel de abrigo */
@@ -542,7 +586,7 @@ AFRAME.registerComponent('christmas', {
           for (const k of ['map', 'normalMap', 'metalnessMap', 'roughnessMap']) if (q[k]) q[k].anisotropy = aniso;
           q.needsUpdate = true; return q;
         };
-        o.castShadow = this.ultra; o.receiveShadow = this.ultra;
+        o.castShadow = false; o.receiveShadow = false;
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         const holoMats = mats.map(holo), realMats = mats.map(real);
         o.userData.holoMat = Array.isArray(o.material) ? holoMats : holoMats[0];
@@ -653,13 +697,13 @@ AFRAME.registerComponent('christmas', {
   /* Alterna entre 'real' (PBR) y 'holo' (cian translúcido) */
   setLook(mode) {
     this.look = mode;
-    try { localStorage.setItem('navidad-santa-look-v64', mode); } catch (_) {}
+    
     const real = mode === 'real';
     for (const o of this.santaMeshes) o.material = real ? o.userData.realMat : o.userData.holoMat;
     for (const e of this.santaExtras) if (e) e.visible = !real;
     if (this.santaShadow) this.santaShadow.visible = real;
     for (const s of this.extraShadows) s.visible = real;
-    this.lights[0].l.castShadow = this.ultra && real;
+    this.lights[0].l.castShadow = false;
     this.applyExposure();
   },
 
@@ -747,8 +791,21 @@ function status(s) { $('status').textContent = s; }
 $('splash-btn').onclick = async () => {
   $('splash-btn').disabled = true;
   setSplashStatus('Solicitando cámara…');
+  /* 0) Pantalla completa y bloqueo vertical (mejor esfuerzo): se piden dentro del gesto, antes de iniciar la cámara.
+        Sensor de gravedad: en iOS pide permiso aquí mismo */
+  const fsP = (async () => {
+    try { const el = document.documentElement; if (!document.fullscreenElement && el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' }); } catch (_) {}
+    try { await screen.orientation?.lock?.('portrait'); } catch (_) {}
+  })();
+  const gravP = startGravity();
   /* 1) Desbloquear el AudioContext dentro del mismo gesto del usuario (iOS/Safari) */
-  try { const g = ensureAudio(); await g.ac.resume(); } catch (_) {}
+  try {
+    const g = ensureAudio(); await g.ac.resume();
+    await customAudio.play();            // la música queda activa desde el inicio (el botón solo la pausa)
+    $('music').textContent = 'Ⅱ Música';
+  } catch (_) { $('music').textContent = '♫ Música'; }
+  await Promise.all([fsP, gravP]);
+  await new Promise(r => setTimeout(r, 150));   // deja asentarse el tamaño de pantalla antes de iniciar la cámara
   /* 2) Recién ahora se pide el permiso de cámara: MindAR está en autoStart:false */
   try {
     const sys = scene.systems['mindar-image-system'];
@@ -882,10 +939,16 @@ $('snow').onclick = () => {
 };
 $('fx').onclick = () => { const c = comp(); if (c) c.fx.visible = !c.fx.visible; };
 
-/* Estilo de Santa */
-function refreshLookBtn() { const c = comp(); $('look').textContent = c && c.look === 'holo' ? '✨ Estilo: Holograma' : '🎅 Estilo: Realista'; }
-$('look').onclick = () => { const c = comp(); if (!c) return; c.setLook(c.look === 'real' ? 'holo' : 'real'); refreshLookBtn(); };
-$('decor').addEventListener('cinematic-ready', () => { const c = comp(); if (c) c.applyExposure(); refreshLookBtn(); });
+/* Escena vertical (gravedad): se puede desactivar si el celular no tiene sensor o se comporta raro */
+function refreshVertBtn() { $('vertical').textContent = GRAV.enabled ? '⇅ Vertical: ON' : '⇅ Vertical: OFF'; $('vertical').setAttribute('aria-pressed', String(GRAV.enabled)); }
+$('vertical').onclick = () => {
+  GRAV.enabled = !GRAV.enabled;
+  try { localStorage.setItem('navidad-vertical', GRAV.enabled ? '1' : '0'); } catch (_) {}
+  refreshVertBtn(); showToast(GRAV.enabled ? 'Escena vertical respecto al suelo' : 'La escena sigue la inclinación del marcador', 2500);
+};
+refreshVertBtn();
+
+$('decor').addEventListener('cinematic-ready', () => { const c = comp(); if (c) c.applyExposure(); });
 
 /* ═══════════════════════════════════════════════
    AUDIO — con política de autoplay y volumen
@@ -912,13 +975,6 @@ function ensureAudio() {
   }
   return audioGraph;
 }
-
-/* Control de volumen master */
-$('volume').addEventListener('input', () => {
-  const v = +$('volume').value;
-  if (audioGraph) audioGraph.master.gain.setTargetAtTime(v, audioGraph.ac.currentTime, .05);
-  else CFG.masterGain = v;
-});
 
 function duck(on) {
   if (audioGraph) {
@@ -1101,7 +1157,7 @@ $('record').onclick = async () => {
     rec.onstop = () => {
       clearTimeout(a.timeout); clearInterval(a.countdown);
       a.stream.getTracks().forEach(t => t.stop());
-      recording = null; $('record').textContent = '● Video MP4';
+      recording = null; $('record').textContent = '● Video';
       if (!a.chunks.length) { showToast('No se produjo video'); return; }
       const type = rec.mimeType || a.chunks[0].type;
       if (!isMP4 && type.includes('webm')) showToast('Video en WebM (Safari puede no reproducirlo). Usa Chrome para MP4.', 6000);
